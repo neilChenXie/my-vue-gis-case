@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Leaflet地图练习</title>
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <!-- Vue 3 -->
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: Arial, sans-serif;
+      background: #1a1a2e;
+      color: #fff;
+    }
+    #app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    .header {
+      background: #16213e;
+      padding: 15px 20px;
+      border-bottom: 1px solid #0f3460;
+    }
+    .header h1 {
+      font-size: 18px;
+      color: #e94560;
+    }
+    .header p {
+      font-size: 12px;
+      color: #888;
+      margin-top: 5px;
+    }
+    .controls {
+      display: flex;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .controls button {
+      padding: 8px 16px;
+      background: #0f3460;
+      color: #fff;
+      border: 1px solid #e94560;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .controls button:hover {
+      background: #e94560;
+    }
+    .map-container {
+      flex: 1;
+      position: relative;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+    }
+    .info-panel {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(22, 33, 62, 0.9);
+      padding: 15px;
+      border-radius: 8px;
+      border: 1px solid #e94560;
+      z-index: 1000;
+      min-width: 200px;
+    }
+    .info-panel h3 {
+      color: #e94560;
+      margin-bottom: 10px;
+      font-size: 14px;
+    }
+    .info-panel p {
+      font-size: 12px;
+      margin: 5px 0;
+      color: #ccc;
+    }
+    .info-panel .highlight {
+      color: #e94560;
+      font-weight: bold;
+    }
+    .flash-polygon {
+      animation: flash 0.5s infinite alternate;
+    }
+    @keyframes flash {
+      from { opacity: 1; }
+      to { opacity: 0.3; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="header">
+      <h1>Leaflet地图集成练习</h1>
+      <p>练习内容：地图初始化、标记点、弹窗、闪烁多边形</p>
+      <div class="controls">
+        <button @click="setView(32.2411, 119.2176, 16)">视图1</button>
+        <button @click="setView(32.2400, 119.2150, 17)">视图2</button>
+        <button @click="setView(32.2390, 119.2130, 18)">视图3</button>
+        <button @click="clearMarkers">清除标记</button>
+        <button @click="addCustomMarker">添加自定义标记</button>
+      </div>
+    </div>
+    <div class="map-container">
+      <div id="map"></div>
+      <div class="info-panel" v-if="selectedPoint">
+        <h3>选中的监测点</h3>
+        <p>名称：<span class="highlight">{{ selectedPoint.name }}</span></p>
+        <p>坐标：<span class="highlight">{{ selectedPoint.lat.toFixed(6) }}, {{ selectedPoint.lng.toFixed(6) }}</span></p>
+        <p>类型：<span class="highlight">{{ selectedPoint.type }}</span></p>
+        <p>状态：<span :class="selectedPoint.status === '正常' ? 'highlight' : 'error'">{{ selectedPoint.status }}</span></p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const { createApp, ref, onMounted } = Vue
+
+    createApp({
+      setup() {
+        let map = null
+        let markerGroup = null
+        let flashPolygon = null
+        let flashInterval = null
+
+        const selectedPoint = ref(null)
+
+        // 固定监测点数据
+        const fixedPoints = [
+          { lat: 32.2411, lng: 119.2176, name: '装载机', type: '工程机械', status: '正常' },
+          { lat: 32.2412, lng: 119.2180, name: '挖掘机', type: '工程机械', status: '正常' },
+          { lat: 32.2408, lng: 119.2165, name: '压力容器', type: '设备构件', status: '预警' },
+          { lat: 32.2405, lng: 119.2170, name: '卷钢', type: '钢铁制品', status: '正常' },
+          { lat: 32.2403, lng: 119.2160, name: '轮胎', type: '汽车零部件', status: '正常' },
+          { lat: 32.2400, lng: 119.2155, name: '开关柜', type: '电气设备', status: '正常' }
+        ]
+
+        // 闪烁区域坐标
+        const highlightArea = [
+          [32.2408, 119.2162],
+          [32.2406, 119.2166],
+          [32.2404, 119.2164],
+          [32.2402, 119.2160]
+        ]
+
+        onMounted(() => {
+          initMap()
+          addFixedMarkers()
+          addFlashPolygon()
+        })
+
+        const initMap = () => {
+          // 初始化Leaflet地图
+          map = L.map('map', {
+            crs: L.CRS.EPSG3857,
+            minZoom: 14,
+            maxZoom: 18,
+            center: [32.2411, 119.2176],
+            zoom: 16
+          })
+
+          // 添加高德瓦片图层
+          L.tileLayer(
+            'http://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
+            {
+              subdomains: ['1', '2', '3', '4'],
+              minZoom: 1,
+              maxZoom: 18,
+              attribution: '© 高德地图'
+            }
+          ).addTo(map)
+
+          // 初始化标记组
+          markerGroup = L.layerGroup().addTo(map)
+
+          // 监听缩放事件
+          map.on('zoomend', () => {
+            console.log('当前缩放级别:', map.getZoom())
+          })
+
+          // 监听点击地图事件
+          map.on('click', (e) => {
+            console.log('点击位置:', e.latlng)
+          })
+        }
+
+        const addFixedMarkers = () => {
+          fixedPoints.forEach((point, index) => {
+            const color = point.status === '预警' ? 'red' : '#00d4ff'
+
+            const circleMarker = L.circleMarker([point.lat, point.lng], {
+              radius: 8,
+              color: color,
+              fill: true,
+              fillColor: color,
+              fillOpacity: 0.8,
+              weight: 2
+            })
+
+            circleMarker.on('click', () => {
+              selectedPoint.value = point
+            })
+
+            circleMarker.addTo(markerGroup)
+          })
+        }
+
+        const addFlashPolygon = () => {
+          if (flashPolygon) {
+            map.removeLayer(flashPolygon)
+          }
+
+          flashPolygon = L.polygon(highlightArea, {
+            color: '#e94560',
+            weight: 2,
+            fillColor: '#e94560',
+            fillOpacity: 0.3,
+            className: 'flash-polygon'
+          }).addTo(map)
+
+          // 闪烁效果
+          let opacity = 1
+          flashInterval = setInterval(() => {
+            opacity = opacity === 1 ? 0.3 : 1
+            flashPolygon.setStyle({ fillOpacity: opacity, opacity: opacity })
+          }, 500)
+        }
+
+        const setView = (lat, lng, zoom) => {
+          map.setView([lat, lng], zoom)
+        }
+
+        const clearMarkers = () => {
+          markerGroup.clearLayers()
+          selectedPoint.value = null
+        }
+
+        const addCustomMarker = () => {
+          const center = map.getCenter()
+          const newPoint = {
+            lat: center.lat + (Math.random() - 0.5) * 0.001,
+            lng: center.lng + (Math.random() - 0.5) * 0.001,
+            name: '自定义点-' + Date.now(),
+            type: '自定义',
+            status: Math.random() > 0.5 ? '正常' : '预警'
+          }
+
+          const color = newPoint.status === '预警' ? 'red' : '#00d4ff'
+
+          const circleMarker = L.circleMarker([newPoint.lat, newPoint.lng], {
+            radius: 10,
+            color: color,
+            fill: true,
+            fillColor: color,
+            fillOpacity: 0.8,
+            weight: 2
+          })
+
+          circleMarker.on('click', () => {
+            selectedPoint.value = newPoint
+          })
+
+          circleMarker.addTo(markerGroup)
+        }
+
+        return {
+          selectedPoint,
+          setView,
+          clearMarkers,
+          addCustomMarker
+        }
+      }
+    }).mount('#app')
+  </script>
+</body>
+</html>
